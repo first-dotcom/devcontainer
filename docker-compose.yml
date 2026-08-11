@@ -1,0 +1,101 @@
+# Containers and volumes are namespaced by COMPOSE_PROJECT_NAME, which Compose
+# reads from the .env file next to this one. Leave it at "changeme" in two repos
+# and they share a Claude login and a node_modules tree.
+services:
+  app:
+    build:
+      context: ..
+      dockerfile: .devcontainer/Dockerfile
+    volumes:
+      # The project root ONLY (never $HOME).
+      - ..:/workspace:cached
+      # This folder, at a FIXED path, so entrypoint.sh + the firewall are found
+      # no matter what you renamed it to. Read-only: nothing here is written.
+      - .:/devcontainer:ro
+      # node_modules on a NAMED VOLUME so the container's Linux-native installs
+      # never clobber (or get clobbered by) a macOS host's tree under the bind
+      # mount. Monorepo? Add one line per package (e.g. ./backend/node_modules).
+      - node_modules:/workspace/node_modules
+      # /home/node/.claude is a NAMED VOLUME so auth PERSISTS across container
+      # recreations: run `claude` once inside and do `/login` — the
+      # .credentials.json it writes lives in this volume and survives
+      # `up --force-recreate`. (On macOS the host stores Claude auth in the
+      # Keychain, not a file, so a host bind mount can't carry it in.)
+      - claude_home:/home/node/.claude
+      # Host plugins mounted read-only at a SEED path — claude/plugin-sync.sh
+      # mirrors them into the writable claude_home volume on EVERY start (host is
+      # source of truth: install/update plugins on the host, restart, they're in).
+      # They MUST be writable inside the container: Claude Code refreshes each
+      # marketplace by rm+re-clone on load, so a read-only mount at plugins/ fails
+      # with EROFS and the whole marketplace fails to activate.
+      - ${HOME}/.claude/plugins:/seed/claude-plugins:ro
+      # Host user settings, read by plugin-sync.sh to carry the host's
+      # enabledPlugins + extraKnownMarketplaces into the managed settings.
+      - ${HOME}/.claude/settings.json:/seed/claude-user-settings.json:ro
+      # Your git identity, so commits carry YOUR name and email instead of
+      # failing with "Committer identity unknown" the first time the agent
+      # commits. entrypoint.sh copies it (never symlinks) and strips signing —
+      # your key isn't in here, and gpgsign turns every commit into an error.
+      - ${HOME}/.gitconfig:/seed/gitconfig:ro
+    # Wait for the datastores to answer before the shell is usable, so an agent
+    # never meets a half-open socket and concludes the code is broken.
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    # NET_ADMIN + NET_RAW let the entrypoint program iptables/ipset for the
+    # default-deny egress firewall (see firewall/init.sh).
+    cap_add:
+      - NET_ADMIN
+      - NET_RAW
+    # PID 1 runs as ROOT only so the entrypoint can program the firewall, write
+    # the managed settings, and chown the empty named volumes (which mount
+    # root-owned). Interactive/Claude use is the `node` user, via
+    # devcontainer.json remoteUser or `docker compose exec -u node`.
+    user: root
+    command: bash /devcontainer/entrypoint.sh
+
+  # Postgres and Redis are always here, whether or not the project uses them.
+  # They cost a few seconds at start and some idle memory; the alternative is
+  # discovering mid-task that the container has no docker CLI and no socket, so
+  # `docker compose up -d postgres` from inside is impossible. Reachable from the
+  # app container as the hostnames `postgres` and `redis` (the firewall already
+  # allows the compose subnet). Ignore them if you don't need them.
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: app
+      POSTGRES_USER: app
+      POSTGRES_PASSWORD: app
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U app -d app"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    # No host publish: in-container clients use hostname "postgres", and
+    # devcontainer.json forwardPorts handles host access. Publishing 5432 would
+    # collide with a host-run Postgres.
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    volumes:
+      - redis_data:/data
+
+# No explicit `name:` — Compose prefixes these with COMPOSE_PROJECT_NAME, which is
+# what keeps two projects from sharing a Claude login. Renaming the project in
+# .env therefore starts you on fresh volumes (you'd /login again).
+volumes:
+  node_modules:
+  claude_home:
+  postgres_data:
+  redis_data:

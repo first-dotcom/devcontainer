@@ -1,0 +1,8 @@
+# The build context is the repo root but the Dockerfile COPYs nothing — this just
+# keeps the context transfer small. Your sources are bind-mounted at runtime, not
+# baked into the image.
+**/node_modules
+**/dist
+**/.next
+**/build
+.git

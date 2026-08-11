@@ -1,0 +1,34 @@
+# Outbound allowlist — everything not reachable from here is DROPped.
+# One entry per line: a hostname, or a raw IP / CIDR block.
+# Edit, then restart the container (or: bash /devcontainer/firewall/init.sh).
+
+# --- core: needed by any project ---
+api.anthropic.com               # Claude Code's own lifeline
+registry.npmjs.org              # npm installs — also how every `npx` MCP server
+                                #   (context7, sequential-thinking) is fetched
+github.com                      # git, npx skills, plugin marketplaces
+codeload.github.com             # github tarball downloads
+objects.githubusercontent.com   # github release/raw asset CDN
+api.github.com                  # github API
+
+# --- what the plugins and skills call at runtime ---
+# Enabling one of these without its host here fails SILENTLY: the tools appear,
+# then every call hangs. Drop the line when you drop the plugin/skill.
+mcp.context7.com                # context7 plugin — MCP endpoint
+context7.com                    # context7 plugin — docs/resolve
+mcp.stripe.com                  # stripe plugin — hosted MCP endpoint
+docs.stripe.com                 # `npx skills add https://docs.stripe.com`
+impeccable.style                # impeccable skill — concept-seed API
+ui.shadcn.com                   # `npx shadcn init/add`
+21st.dev                        # 21st-dev component browse
+cdn.21st.dev                    # 21st-dev asset CDN
+
+# --- this project's hosts go below ---
+# Add what the app actually calls, nothing more.
+#
+# If a host HANGS despite being listed, it is CDN-fronted and load-balancing
+# across IPs: the name resolved to one address and the connection came from
+# another. Add the provider's CIDR block instead. Real examples:
+#
+# 142.250.0.0/15      # Google front-end — fonts.googleapis.com / fonts.gstatic.com
+# 198.202.176.0/24    # api.stripe.com
